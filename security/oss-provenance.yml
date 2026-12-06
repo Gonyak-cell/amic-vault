@@ -193,10 +193,10 @@
       "upstreamSha": "664452aed0a0e53f1c5cd9cdda0f4f4b5714c292",
       "upstreamTree": "458a154e5fa41dcc9d2129ba53090e780cbc95e7",
       "licenseHash": "sha256:0c4fd2fa9733fc9122503797648710851e4ee6d9e4969dd33fcbd8c63cd2f584",
-      "artifactDigest": "sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8",
+      "artifactDigest": "sha256:854da67394465b68afb26408a33110cadfaa92c0e35615846d8b8ffe7a66630d",
       "owner": "security-oss",
       "evidenceState": "VERIFIED",
-      "modifier": "none"
+      "modifier": "Vault replaces five signed Alpine 3.24 OS packages. The ClamAV engine and startup files retain the exact upstream hashes."
     },
     "image:workers/ingestion/Dockerfile:1": {
       "upstreamUrl": "https://github.com/astral-sh/uv",

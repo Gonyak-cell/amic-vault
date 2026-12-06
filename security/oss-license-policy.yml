@@ -39,7 +39,7 @@
     "image:infra/clamav.Dockerfile:1": {
       "spdxExpression": "GPL-2.0-only",
       "sourceType": "registry",
-      "adoptionMode": "L1",
+      "adoptionMode": "L2",
       "deliveryProfiles": ["SAAS"],
       "shipped": true,
       "approval": {

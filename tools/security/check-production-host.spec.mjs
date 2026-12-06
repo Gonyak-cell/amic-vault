@@ -50,6 +50,9 @@ test('floating missing or build-capable effective images fail', () => {
     imageOverlay.services.web.image = 'registry.invalid/amic-vault/web:latest';
   }, 'IMMUTABLE_IMAGE_REQUIRED');
   fails(({ imageOverlay }) => {
+    imageOverlay.services.clamav.image = 'clamav/clamav:1.4.7';
+  }, 'IMMUTABLE_IMAGE_REQUIRED');
+  fails(({ imageOverlay }) => {
     delete imageOverlay.services.api.image;
   }, 'IMAGE_REQUIRED');
   fails(({ imageOverlay }) => {
@@ -167,6 +170,8 @@ test('a changed immutable image changes the canonical configuration hash', () =>
       'registry.invalid/amic-vault/api@sha256:2222222222222222222222222222222222222222222222222222222222222222',
     VAULT_INGESTION_IMAGE:
       'registry.invalid/amic-vault/ingestion@sha256:3333333333333333333333333333333333333333333333333333333333333333',
+    VAULT_CLAMAV_IMAGE:
+      'registry.invalid/amic-vault/clamav@sha256:4444444444444444444444444444444444444444444444444444444444444444',
   };
   const second = validateProductionHost(changed);
   assert.notEqual(first.configurationSha256, second.configurationSha256);

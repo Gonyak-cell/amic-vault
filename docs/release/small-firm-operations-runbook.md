@@ -17,7 +17,9 @@ Prometheus 알림을 해석하고, 첫 조치를 수행하고, 제한된 시간 
   바꾸지 않으며, 아래 상한을 넘겨 연장하지 않는다.
 - 진단은 내부 호스트에서
   `docker compose -f infra/production/compose.yml -f infra/production/compose.images.yml`
-  명령으로 수행한다. 출력은 집계값과 bounded code만 보존한다.
+  명령으로 수행한다. 릴리스에서 검사한 ClamAV 이미지의 불변 참조를
+  `VAULT_CLAMAV_IMAGE`에 제공한다. Ansible에는 같은 값을
+  `vault_clamav_image`로 전달한다. 출력은 집계값과 bounded code만 보존한다.
 - 기술 구현과 로컬 드릴은 staging 증적이 아니다. 승인된 staging
   알림 전달 증적은
   `EXTERNAL_BLOCKED_APPROVED_STAGING_ALERT_DRILL_RECEIPT_REQUIRED` 상태로
