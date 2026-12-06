@@ -10,6 +10,7 @@ import { AmicOsVaultMetadataService, type VaultMetadataUpdateInput } from './ami
 const safeRef = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 const accountLedgerId = /^[a-z0-9][a-z0-9._-]{1,78}[a-z0-9]$/u;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const sha256 = /^[a-f0-9]{64}$/u;
 const metadataCode = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u;
 const controls = /[\p{Cc}]/u;
 
@@ -46,19 +47,40 @@ function parseRead(value: unknown) {
   return common(body);
 }
 
+function validFilename(value: unknown): value is string {
+  return typeof value === 'string' && Boolean(value) && value === value.normalize('NFC').trim()
+    && value.length <= 240 && !/[\\/\p{Cc}]/u.test(value);
+}
+
 function parseUpdate(value: unknown): VaultMetadataUpdateInput {
   const body = record(value);
-  keys(body, ['principal', 'document_id', 'expected_revision', 'filename', 'metadata_code', 'business_info']);
+  const guarded = Object.hasOwn(body, 'expected_source');
+  keys(body, ['principal', 'document_id', 'expected_revision', 'filename',
+    ...(guarded ? ['expected_source'] : ['metadata_code', 'business_info'])]);
   const scope = common(body);
+  if (!Number.isSafeInteger(body.expected_revision) || Number(body.expected_revision) < 0
+      || !validFilename(body.filename)) throw invalid();
+  const update = { ...scope, expectedRevision: Number(body.expected_revision), filename: body.filename };
+  if (guarded) {
+    const source = record(body.expected_source);
+    keys(source, ['version_id', 'file_object_id', 'sha256', 'expected_filename']);
+    if (typeof source.version_id !== 'string' || !uuid.test(source.version_id)
+        || typeof source.file_object_id !== 'string' || !uuid.test(source.file_object_id)
+        || typeof source.sha256 !== 'string' || !sha256.test(source.sha256)
+        || /\p{Cf}/u.test(update.filename)
+        || !validFilename(source.expected_filename)) throw invalid();
+    return { ...update, expectedSource: {
+      versionId: source.version_id.toLowerCase(),
+      fileObjectId: source.file_object_id.toLowerCase(),
+      sha256: source.sha256,
+      filename: source.expected_filename,
+    } };
+  }
   const business = record(body.business_info);
   keys(business, ['description', 'document_type', 'tags']);
   const validText = (text: unknown, max: number) => text === null || typeof text === 'string'
     && text === text.normalize('NFC').trim() && text.length <= max && !controls.test(text);
-  if (!Number.isSafeInteger(body.expected_revision) || Number(body.expected_revision) < 0
-      || typeof body.filename !== 'string' || !body.filename
-      || body.filename !== body.filename.normalize('NFC').trim()
-      || body.filename.length > 240 || /[\\/\p{Cc}]/u.test(body.filename)
-      || body.metadata_code !== null && (typeof body.metadata_code !== 'string'
+  if (body.metadata_code !== null && (typeof body.metadata_code !== 'string'
         || !metadataCode.test(body.metadata_code))
       || !validText(business.description, 2_000)
       || !validText(business.document_type, 80)
@@ -66,11 +88,8 @@ function parseUpdate(value: unknown): VaultMetadataUpdateInput {
       || business.tags.some((tag: unknown) => typeof tag !== 'string' || !tag
         || tag !== tag.normalize('NFC').trim() || tag.length > 64 || controls.test(tag))
       || new Set(business.tags).size !== business.tags.length) throw invalid();
-  const filename = body.filename as string;
   return {
-    ...scope,
-    expectedRevision: Number(body.expected_revision),
-    filename,
+    ...update,
     metadataCode: body.metadata_code as string | null,
     businessInfo: {
       description: business.description as string | null,

@@ -9,6 +9,7 @@ import type {
 } from '@amic-vault/shared';
 import { AuditService, type QueryClient } from '../../audit/audit.service';
 import { SearchService } from '../../search/search.service';
+import { isVaultCatalogJsonFile } from '../../search/query/search-filter.builder';
 import { ExternalService } from '../../external/external.service';
 import { DocumentVersionService } from '../../document/document-version.service';
 import { DocumentFolderService } from '../../document/document-folder.service';
@@ -61,11 +62,13 @@ interface ProviderEmailCriteria {
   direction: EmailDirection | null;
 }
 
-interface SearchQueryWithEmailCriteria extends SearchQueryDto {
+interface ProviderSearchQuery extends SearchQueryDto {
   emailCriteria?: ProviderEmailCriteria;
+  catalogView?: 'vault';
 }
 
 export interface AmicOsVaultReadInput {
+  catalogView?: 'vault';
   accountLedgerId: string;
   lawosMatterId: string | null;
   folderId?: string | null;
@@ -147,6 +150,7 @@ export interface AmicOsVaultLatestReadResponse {
   provider_revision: string;
   matter_id: string;
   exact_version: AmicOsVaultLatestVersionProjection;
+  filename?: string;
   email_source?: AmicOsVaultEmailSourceProjection;
   policy_ref: string;
   raw_bytes_included: false;
@@ -182,6 +186,7 @@ interface ExactProjectionRow {
   sha256: string;
   size_bytes: string;
   mime_type: string;
+  original_filename: string;
   normalized_filename: string;
   amic_os_filename: string | null;
   amic_os_metadata_code: string | null;
@@ -639,7 +644,7 @@ export class AmicOsVaultReadService {
 
   async latest(
     principal: AmicOsVaultProviderPrincipal,
-    input: { accountLedgerId: string; lawosMatterId: string; documentId: string },
+    input: { accountLedgerId: string; lawosMatterId: string; documentId: string; includeCurrentFilename?: true },
   ): Promise<AmicOsVaultLatestReadResponse> {
     this.assertPrincipal(principal, input.accountLedgerId);
     try {
@@ -655,6 +660,7 @@ export class AmicOsVaultReadService {
           const result = await tx.query(
             `SELECT d.matter_id, v.document_id, v.version_id, v.file_object_id, v.file_hash AS sha256,
                     f.size_bytes::text, f.mime_type,
+                    coalesce(d.amic_os_filename, f.normalized_filename) AS filename,
                     email_source.raw_file_object_id AS email_raw_file_object_id,
                     email_source.raw_sha256 AS email_raw_sha256,
                     email_source.raw_size_bytes AS email_raw_size_bytes,
@@ -692,7 +698,7 @@ export class AmicOsVaultReadService {
                AND ${promotedDocumentExistsSql('d', 'v')}`,
             [principal.tenantId, input.documentId, matterId, authorization.versionId],
           );
-          const row = result.rows[0] as (ExactProjectionRow & { matter_id: string }) | undefined;
+          const row = result.rows[0] as (ExactProjectionRow & { matter_id: string; filename: string }) | undefined;
           const size = Number(row?.size_bytes);
           if (result.rows.length !== 1 || !row || row.document_id !== input.documentId
               || row.matter_id !== matterId || row.version_id !== authorization.versionId
@@ -701,6 +707,8 @@ export class AmicOsVaultReadService {
               || !/^[a-f0-9]{64}$/u.test(row.sha256)
               || typeof authorization.policyRef !== 'string'
               || !/^[a-f0-9]{64}$/u.test(authorization.policyRef)) throw permissionDenied();
+          const filename = input.includeCurrentFilename ? displayText(row.filename, 240) : null;
+          if (input.includeCurrentFilename && (!filename || /[\\/\p{Cc}\p{Cf}]/u.test(filename))) throw permissionDenied();
           const emailSource = emailSourceForRow(row);
 
           return {
@@ -716,6 +724,7 @@ export class AmicOsVaultReadService {
               byte_size: size,
               mime_type: row.mime_type,
             },
+            ...(filename ? { filename } : {}),
             ...(emailSource ? { email_source: emailSource } : {}),
             policy_ref: authorization.policyRef,
             raw_bytes_included: false,
@@ -916,7 +925,8 @@ export class AmicOsVaultReadService {
       userId: principal.actorUserId,
       sessionId: null,
     };
-    const searchInput: SearchQueryWithEmailCriteria = {
+    const searchInput: ProviderSearchQuery = {
+      ...(input.catalogView ? { catalogView: input.catalogView } : {}),
       ...(searchQuery ? { query: searchQuery } : {}),
       mode: 'keyword',
       target: criteria ? 'email' : bodyQuery ? 'body' : 'all',
@@ -957,6 +967,7 @@ export class AmicOsVaultReadService {
         criteria,
         searchQuery,
         Boolean(bodyQuery),
+        input.catalogView,
       ));
     }
     const codeFiltered = input.metadataCodes?.length
@@ -1008,7 +1019,7 @@ export class AmicOsVaultReadService {
 
   private async searchAllCandidates(
     context: { tenantId: string; userId: string; sessionId: null },
-    input: SearchQueryWithEmailCriteria,
+    input: ProviderSearchQuery,
   ): Promise<{ results: SearchResultDto[] }> {
     const results: SearchResultDto[] = [];
     for (let page = 1; page <= providerEmailScanPageLimit; page += 1) {
@@ -1064,6 +1075,7 @@ export class AmicOsVaultReadService {
     criteria: ProviderEmailCriteria | null = null,
     query: string | null = null,
     bodyOnly = false,
+    catalogView?: AmicOsVaultReadInput['catalogView'],
   ): Promise<AmicOsVaultExactProjection[]> {
     const documentIds = [...new Set(results
       .map((item) => item.documentId)
@@ -1094,6 +1106,7 @@ export class AmicOsVaultReadService {
             dv.file_hash AS sha256,
             f.size_bytes::text,
             f.mime_type,
+            f.original_filename,
             f.normalized_filename,
             d.amic_os_filename,
             d.amic_os_metadata_code,
@@ -1346,7 +1359,12 @@ export class AmicOsVaultReadService {
           || !editedAt
           || editedAt < createdAt) return [];
       const clientDisplayName = displayText(exact.canonical_client_name, 1_000);
-      const filename = displayText(exact.amic_os_filename ?? exact.normalized_filename, 240);
+      const registeredName = exact.amic_os_filename ?? exact.normalized_filename;
+      if (catalogView === 'vault'
+          && isVaultCatalogJsonFile(registeredName, exact.mime_type, exact.original_filename, exact.normalized_filename)) {
+        throw new ServiceUnavailableException({ code: 'VAULT_READ_PROVIDER_RESPONSE_INVALID' });
+      }
+      const filename = displayText(registeredName, 240);
       if (!filename || /[\\/]/u.test(filename)) return [];
       const emailMessage = emailByDocument.get(item.documentId);
       const emailSource = exact.email_id ? emailSourceForRow(exact) : null;

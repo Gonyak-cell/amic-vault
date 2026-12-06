@@ -1,8 +1,10 @@
+import { extname } from 'node:path';
 import { ConflictException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { AuditService, type QueryClient } from '../../audit/audit.service';
 import { PermissionService } from '../../permission/permission.service';
 import { SearchIndexSyncHook } from '../../search/index/index-sync.hook';
+import { isVaultCatalogJsonFile, vaultCatalogFilenameRef } from '../../search/query/search-filter.builder';
 import { TenantContextService } from '../../tenant/tenant-context';
 import { AmicOsVaultProviderConfig, type AmicOsVaultProviderPrincipal } from './amic-os-vault-provider.guard';
 
@@ -16,6 +18,12 @@ interface MetadataRow {
   actor_role: string | null;
   actor_status: string | null;
   filename: string;
+  original_filename: string;
+  normalized_filename: string;
+  version_id: string;
+  file_object_id: string;
+  file_sha256: string;
+  version_sha256: string;
   mime_type: string;
   metadata_code: string | null;
   business_info: { description: string | null; document_type: string | null; tags: string[] };
@@ -29,12 +37,15 @@ interface MetadataInput {
   documentId: string;
 }
 
-export interface VaultMetadataUpdateInput extends MetadataInput {
+export type VaultMetadataUpdateInput = MetadataInput & {
   expectedRevision: number;
   filename: string;
+} & ({
   metadataCode: string | null;
   businessInfo: { description: string | null; document_type: string | null; tags: string[] };
-}
+} | {
+  expectedSource: { versionId: string; fileObjectId: string; sha256: string; filename: string };
+});
 
 function denied(): ForbiddenException {
   return new ForbiddenException({ code: 'DMS_METADATA_PERMISSION_DENIED' });
@@ -86,10 +97,29 @@ export class AmicOsVaultMetadataService {
         if (Number(row.metadata_revision) !== input.expectedRevision) {
           throw new ConflictException({ code: 'DMS_METADATA_VERSION_CONFLICT' });
         }
-        // The persisted EML and its file object are immutable; update only
-        // document display metadata and keep every version/source hash intact.
-        if (row.mime_type === 'message/rfc822' && input.filename !== row.filename) throw denied();
-        const changed = await tx.query(
+        const source = 'expectedSource' in input ? input.expectedSource : null;
+        if (source && (row.version_id !== source.versionId || row.file_object_id !== source.fileObjectId
+            || row.file_sha256 !== source.sha256 || row.version_sha256 !== source.sha256
+            || row.filename.normalize('NFC') !== source.filename || input.filename === source.filename)) {
+          throw new ConflictException({ code: 'DMS_METADATA_VERSION_CONFLICT' });
+        }
+        if (input.filename !== row.filename.normalize('NFC')) {
+          const sourceExtension = extname(row.normalized_filename.trim().replace(/[. ]+$/u, '')).toLowerCase();
+          if (row.mime_type === 'message/rfc822'
+              || isVaultCatalogJsonFile(row.filename, row.mime_type, row.original_filename, row.normalized_filename,
+                input.filename)
+              || (source && !/^\.[a-z0-9]+$/u.test(sourceExtension))
+              || extname(input.filename).toLowerCase() !== sourceExtension
+              || /\.$|\p{Cf}/u.test(input.filename)) throw denied();
+        }
+        const changed = 'expectedSource' in input ? await tx.query(
+          `UPDATE documents
+           SET amic_os_filename = $3, amic_os_metadata_revision = amic_os_metadata_revision + 1
+           WHERE tenant_id = $1::uuid AND document_id = $2::uuid
+             AND amic_os_metadata_revision = $4
+           RETURNING amic_os_metadata_revision::text AS metadata_revision, updated_at`,
+          [principal.tenantId, input.documentId, input.filename, input.expectedRevision],
+        ) : await tx.query(
           `UPDATE documents
            SET amic_os_filename = $3, amic_os_metadata_code = $4,
                amic_os_business_info = $5::jsonb,
@@ -112,7 +142,15 @@ export class AmicOsVaultMetadataService {
           metadata: {
             document_id: input.documentId,
             matter_id: row.matter_id,
-            diff_keys: ['filename', 'metadata_code', 'business_info'],
+            diff_keys: source ? ['filename'] : ['filename', 'metadata_code', 'business_info'],
+            ...(source ? {
+              reason_code: 'amic_os_catalog_rename',
+              version_id: source.versionId,
+              file_object_id: source.fileObjectId,
+              hash: source.sha256,
+              before_ref: vaultCatalogFilenameRef(source.filename),
+              after_ref: vaultCatalogFilenameRef(input.filename),
+            } : {}),
           },
         }, tx);
         await this.searchIndexSync.enqueueCurrentVersionForDocument(
@@ -120,8 +158,9 @@ export class AmicOsVaultMetadataService {
         );
         const updated = changed.rows[0] as { metadata_revision: string; updated_at: Date | string };
         return this.project(principal, {
-          ...row, filename: input.filename, metadata_code: input.metadataCode,
-          business_info: input.businessInfo, metadata_revision: updated.metadata_revision,
+          ...row, filename: input.filename,
+          ...('expectedSource' in input ? {} : { metadata_code: input.metadataCode, business_info: input.businessInfo }),
+          metadata_revision: updated.metadata_revision,
           updated_at: updated.updated_at,
         });
       }, { isolationLevel: 'serializable' });
@@ -147,6 +186,9 @@ export class AmicOsVaultMetadataService {
               effective_creator.name AS effective_creator_name,
               actor.role AS actor_role, actor.status AS actor_status,
               coalesce(d.amic_os_filename, file.normalized_filename) AS filename,
+              file.original_filename, file.normalized_filename,
+              version.version_id, file.file_object_id,
+              file.sha256 AS file_sha256, version.file_hash AS version_sha256,
               file.mime_type, d.amic_os_metadata_code AS metadata_code,
               d.amic_os_business_info AS business_info,
               d.amic_os_metadata_revision::text AS metadata_revision,

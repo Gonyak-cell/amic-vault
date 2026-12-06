@@ -179,13 +179,22 @@ function optionalEmailDirection(value: unknown): 'sent' | 'received' | null {
   return value as 'sent' | 'received';
 }
 
+function catalogView(input: Record<string, unknown>): { catalogView?: 'vault' } {
+  if (!Object.hasOwn(input, 'catalog_view')) return {};
+  if (input.catalog_view !== 'vault') throw invalid();
+  return { catalogView: 'vault' };
+}
+
 function parseList(value: unknown): AmicOsVaultReadInput {
   const input = object(value);
-  exactKeys(input, ['principal', 'lawos_matter_id', 'page', 'page_size', ...(Object.hasOwn(input, 'folder_id') ? ['folder_id'] : [])]);
+  exactKeys(input, ['principal', 'lawos_matter_id', 'page', 'page_size',
+    ...(Object.hasOwn(input, 'folder_id') ? ['folder_id'] : []),
+    ...(Object.hasOwn(input, 'catalog_view') ? ['catalog_view'] : [])]);
   const mappedMatterId = matterId(input.lawos_matter_id);
   const folderId = Object.hasOwn(input, 'folder_id') ? parseUuid(input.folder_id) : null;
   if (folderId && !mappedMatterId) throw invalid();
   return {
+    ...catalogView(input),
     accountLedgerId: principalAccountLedgerId(input.principal),
     lawosMatterId: mappedMatterId,
     ...(folderId ? { folderId } : {}),
@@ -208,6 +217,7 @@ function parseSearch(value: unknown): AmicOsVaultReadInput {
     'date_to',
     'page',
     'page_size',
+    ...(Object.hasOwn(input, 'catalog_view') ? ['catalog_view'] : []),
     ...(Object.hasOwn(input, 'folder_id') ? ['folder_id'] : []),
     ...(Object.hasOwn(input, 'date_basis') ? ['date_basis'] : []),
     ...(Object.hasOwn(input, 'body_q') ? ['body_q'] : []),
@@ -262,6 +272,7 @@ function parseSearch(value: unknown): AmicOsVaultReadInput {
   const folderId = Object.hasOwn(input, 'folder_id') ? parseUuid(input.folder_id) : null;
   if (folderId && !mappedMatterId) throw invalid();
   return {
+    ...catalogView(input),
     accountLedgerId: principalAccountLedgerId(input.principal),
     lawosMatterId: mappedMatterId,
     ...(folderId ? { folderId } : {}),
@@ -420,13 +431,16 @@ export class AmicOsVaultReadController {
     @Body() body: unknown,
   ): Promise<AmicOsVaultLatestReadResponse> {
     const value = object(body);
-    exactKeys(value, ['principal', 'lawos_matter_id', 'document_id']);
+    const includeName = Object.hasOwn(value, 'include_current_filename');
+    exactKeys(value, ['principal', 'lawos_matter_id', 'document_id', ...(includeName ? ['include_current_filename'] : [])]);
+    if (includeName && value.include_current_filename !== true) throw invalid();
     const mappedMatterId = matterId(value.lawos_matter_id);
     if (!mappedMatterId) throw invalid();
     return this.service.latest(principal(request), {
       accountLedgerId: principalAccountLedgerId(value.principal),
       lawosMatterId: mappedMatterId,
       documentId: parseUuid(value.document_id),
+      ...(includeName ? { includeCurrentFilename: true as const } : {}),
     });
   }
 

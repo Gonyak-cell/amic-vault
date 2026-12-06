@@ -52,6 +52,18 @@ describe('AmicOsVaultReadController latest contract', () => {
     });
   });
 
+  it('requests the current exact filename only on literal opt-in', async () => {
+    const f = createHarness();
+    const body = {
+      principal: { tenant_id: 'caller-tenant', user_id: principal.accountLedgerId },
+      lawos_matter_id: 'matter:1', document_id: response.exact_version.document_id,
+    };
+    await f.controller.latest(f.request, { ...body, include_current_filename: true });
+    expect(f.service.latest).toHaveBeenCalledWith(principal, expect.objectContaining({ includeCurrentFilename: true }));
+    expect(() => f.controller.latest(f.request, { ...body, include_current_filename: false })).toThrow();
+    expect(f.service.latest).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     { lawos_matter_id: null },
     { document_id: 'not-a-uuid' },

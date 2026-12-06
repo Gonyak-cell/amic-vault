@@ -39,15 +39,15 @@
     "image:infra/clamav.Dockerfile:1": {
       "spdxExpression": "GPL-2.0-only",
       "sourceType": "registry",
-      "adoptionMode": "L1",
-      "deliveryProfiles": ["SAAS", "ON_PREM", "NETWORK_SERVICE"],
+      "adoptionMode": "L2",
+      "deliveryProfiles": ["SAAS"],
       "shipped": true,
       "approval": {
         "decision": "APPROVED",
         "owner": "operator",
-        "issuedAt": "2026-07-22",
-        "expiresAt": "2026-10-20",
-        "sourceOffer": "third_party/clamav-1.4.3-source-offer.md",
+        "issuedAt": "2026-12-06",
+        "expiresAt": "2027-03-05",
+        "sourceOffer": "third_party/clamav-1.4.7-source-offer.md",
         "fileMap": "infra/clamav.Dockerfile",
         "exitPlan": "Remove the isolated sidecar and the bounded adapter before any scanner replacement; no Vault document state relies on a scanner verdict in QRT-002."
       }

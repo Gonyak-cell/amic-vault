@@ -362,6 +362,34 @@ describe('SearchService saved searches', () => {
 });
 
 describe('SearchService search privacy', () => {
+  it('applies the Vault document policy before row and facet reads and retains a paging lower bound past 1,000 rows', async () => {
+    const scope = { params: [ctx.tenantId], sql: 'idx.tenant_id = ?' };
+    const item = {
+      document_id: ctx.sessionId, version_id: ctx.userId, matter_id: matterId, title: 'Visible.pdf',
+      updated_at: new Date(), raw_snippet: null, score: 0,
+    };
+    const query = vi.fn(async (sql: string) => sql === 'facets-sql'
+      ? { rowCount: 1, rows: [{ facets: {} }] }
+      : { rowCount: 101, rows: Array.from({ length: 101 }, () => item) });
+    const queryBuilder = {
+      build: vi.fn(() => ({ params: [], sql: 'search-sql' })),
+      buildFacets: vi.fn(() => ({ params: [], sql: 'facets-sql' })),
+    };
+    const { service } = createService(query, { queryBuilder,
+      scopeProvider: { scopeForSearch: vi.fn(async () => ({ appliedRules: [], effect: 'ALLOW', scope })) },
+      snippetBuilder: { parseHeadline: vi.fn(() => ({ highlights: [], snippet: '' })) },
+    });
+    const input = { catalogView: 'vault' as const, page: 22, pageSize: 50 };
+    await expect(service.search(ctx, input)).resolves.toMatchObject({ total: 1151 });
+    for (const call of [queryBuilder.build, queryBuilder.buildFacets]) {
+      expect(call).toHaveBeenCalledWith(input, { params: scope.params,
+        sql: expect.stringContaining("(idx.tenant_id = ?) AND (EXISTS") });
+    }
+    const unfiltered = { page: 22, pageSize: 50 };
+    await expect(service.search(ctx, unfiltered)).resolves.toMatchObject({ total: 1001 });
+    expect(queryBuilder.build).toHaveBeenLastCalledWith(unfiltered, scope);
+  });
+
   it('adds fallback Korean snippet highlights when normalized search matched without ts_headline markers', async () => {
     const query = vi.fn(async (sql: string) => {
       if (sql === 'facets-sql') return { rowCount: 1, rows: [{ facets: {} }] };

@@ -9,6 +9,7 @@
       - vault_web_image is match('^[a-z0-9][a-z0-9./_-]{1,180}@sha256:[a-f0-9]{64}$')
       - vault_api_image is match('^[a-z0-9][a-z0-9./_-]{1,180}@sha256:[a-f0-9]{64}$')
       - vault_ingestion_image is match('^[a-z0-9][a-z0-9./_-]{1,180}@sha256:[a-f0-9]{64}$')
+      - vault_clamav_image is match('^[a-z0-9][a-z0-9./_-]{1,180}@sha256:[a-f0-9]{64}$')
       - vault_s3_endpoint is match('^https://[^\\x00]{1,220}$')
       - vault_s3_bucket is match('^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$')
       - vault_s3_region is match('^[a-z0-9][a-z0-9-]{0,62}$')
@@ -144,6 +145,7 @@
     VAULT_WEB_IMAGE: '{{ vault_web_image }}'
     VAULT_API_IMAGE: '{{ vault_api_image }}'
     VAULT_INGESTION_IMAGE: '{{ vault_ingestion_image }}'
+    VAULT_CLAMAV_IMAGE: '{{ vault_clamav_image }}'
     DATABASE_RUNTIME_URL_SECRET_FILE: '{{ vault_database_runtime_url_file }}'
     S3_API_ACCESS_KEY_ID_SECRET_FILE: '{{ vault_s3_api_access_key_id_file }}'
     S3_API_SECRET_ACCESS_KEY_SECRET_FILE: '{{ vault_s3_api_secret_access_key_file }}'
@@ -187,6 +189,7 @@
     VAULT_WEB_IMAGE: '{{ vault_web_image }}'
     VAULT_API_IMAGE: '{{ vault_api_image }}'
     VAULT_INGESTION_IMAGE: '{{ vault_ingestion_image }}'
+    VAULT_CLAMAV_IMAGE: '{{ vault_clamav_image }}'
     DATABASE_RUNTIME_URL_SECRET_FILE: '{{ vault_database_runtime_url_file }}'
     S3_API_ACCESS_KEY_ID_SECRET_FILE: '{{ vault_s3_api_access_key_id_file }}'
     S3_API_SECRET_ACCESS_KEY_SECRET_FILE: '{{ vault_s3_api_secret_access_key_file }}'
@@ -233,6 +236,7 @@
     VAULT_WEB_IMAGE: '{{ vault_web_image }}'
     VAULT_API_IMAGE: '{{ vault_api_image }}'
     VAULT_INGESTION_IMAGE: '{{ vault_ingestion_image }}'
+    VAULT_CLAMAV_IMAGE: '{{ vault_clamav_image }}'
     DATABASE_RUNTIME_URL_SECRET_FILE: '{{ vault_database_runtime_url_file }}'
     S3_API_ACCESS_KEY_ID_SECRET_FILE: '{{ vault_s3_api_access_key_id_file }}'
     S3_API_SECRET_ACCESS_KEY_SECRET_FILE: '{{ vault_s3_api_secret_access_key_file }}'

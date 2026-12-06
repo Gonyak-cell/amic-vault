@@ -29,6 +29,7 @@ function createHarness({
   mimeType = 'application/pdf',
   sizeBytes = '4096',
   emailSource = false,
+  filename = '준비서면_피고 답변.pdf',
 }: {
   target?: boolean;
   contextSource?: string;
@@ -36,6 +37,7 @@ function createHarness({
   mimeType?: string;
   sizeBytes?: string;
   emailSource?: boolean;
+  filename?: string;
 } = {}) {
   const query = vi.fn(async (sql: string) => {
     if (sql.includes('FROM matters')) {
@@ -50,6 +52,7 @@ function createHarness({
         rowCount: 1,
           rows: [{ matter_id: vaultMatterId, document_id: documentId, version_id: versionId,
             file_object_id: fileObjectId, sha256, size_bytes: sizeBytes, mime_type: mimeType,
+            filename,
             ...(emailSource ? {
               email_raw_file_object_id: rawFileObjectId,
               email_raw_sha256: rawSha256,
@@ -87,6 +90,19 @@ const request = {
 };
 
 describe('AmicOsVaultReadService latest contract', () => {
+  it('binds the requested current filename to the same version, file and hash, rejecting unsafe names', async () => {
+    const f = createHarness();
+    await expect(f.service.latest(principal, { ...request, includeCurrentFilename: true })).resolves.toMatchObject({
+      filename: '준비서면_피고 답변.pdf',
+      exact_version: { version_id: versionId, file_object_id: fileObjectId, sha256 },
+    });
+    expect(f.query).toHaveBeenCalledWith(expect.stringContaining('coalesce(d.amic_os_filename, f.normalized_filename)'),
+      [tenantId, documentId, vaultMatterId, versionId]);
+    const unsafe = createHarness({ filename: '../파일.pdf' });
+    await expect(unsafe.service.latest(principal, { ...request, includeCurrentFilename: true }))
+      .rejects.toMatchObject({ status: 403 });
+  });
+
   it('returns one current exact version with Matter/policy authority and no bytes, storage or history', async () => {
     const f = createHarness();
     await expect(f.service.latest(principal, request)).resolves.toEqual({

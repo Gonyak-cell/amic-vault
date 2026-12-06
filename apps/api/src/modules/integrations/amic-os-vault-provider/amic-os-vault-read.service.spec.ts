@@ -678,6 +678,25 @@ describe('AmicOsVaultReadService', () => {
     );
   });
 
+  it.each(['list', 'search'] as const)(
+    'fails closed if a stale Vault %s result carries renamed JSON and preserves unfiltered evidence access',
+    async (method) => {
+      const { service } = createHarness({ exactRows: [{
+        document_id: documentId, matter_id: vaultMatterId, version_id: versionId,
+        file_object_id: fileObjectId, sha256, size_bytes: '4096', mime_type: 'application/octet-stream',
+        original_filename: 'source.JSON', normalized_filename: 'source.txt', amic_os_filename: 'renamed.txt',
+        lawos_matter_id: lawosMatterId, created_at: '2026-08-20T00:00:00.000Z',
+        updated_at: '2026-08-29T00:00:00.000Z',
+      }] });
+      await expect(service[method](principal, input({ catalogView: 'vault' }))).rejects.toMatchObject({
+        response: { code: 'VAULT_READ_PROVIDER_RESPONSE_INVALID' },
+      });
+      await expect(service[method](principal, input())).resolves.toMatchObject({
+        items: [{ document_id: documentId, filename: 'renamed.txt' }],
+      });
+    },
+  );
+
   it('preserves legacy metadata code separately from current Matter labels on list and search', async () => {
     const { service } = createHarness({ exactRows: [{
       document_id: documentId, matter_id: vaultMatterId, version_id: versionId,

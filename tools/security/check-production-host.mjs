@@ -43,6 +43,8 @@ const SYNTHETIC_IMAGE_INPUTS = Object.freeze({
     'registry.invalid/amic-vault/api@sha256:2222222222222222222222222222222222222222222222222222222222222222',
   VAULT_INGESTION_IMAGE:
     'registry.invalid/amic-vault/ingestion@sha256:3333333333333333333333333333333333333333333333333333333333333333',
+  VAULT_CLAMAV_IMAGE:
+    'registry.invalid/amic-vault/clamav@sha256:4444444444444444444444444444444444444444444444444444444444444444',
 });
 
 const IMMUTABLE_IMAGE =
@@ -330,6 +332,8 @@ function validateAnsible(playbook, role) {
     'vault_web_image',
     'vault_api_image',
     'vault_ingestion_image',
+    'vault_clamav_image',
+    'VAULT_CLAMAV_IMAGE',
     "vault_secret_root == '/run/secrets'",
     'DATABASE_RUNTIME_URL_SECRET_FILE',
     'S3_API_ACCESS_KEY_ID_SECRET_FILE',
