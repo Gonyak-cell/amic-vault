@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { vaultCatalogFilenameRef } from '../../search/query/search-filter.builder';
 import { AmicOsVaultMetadataService } from './amic-os-vault-metadata.service';
 import type { AmicOsVaultProviderPrincipal } from './amic-os-vault-provider.guard';
 
@@ -9,6 +10,9 @@ const principal: AmicOsVaultProviderPrincipal = {
 };
 const documentId = '44444444-4444-4444-8444-444444444444';
 const matterId = '33333333-3333-4333-8333-333333333333';
+const versionId = '55555555-5555-4555-8555-555555555555';
+const fileObjectId = '66666666-6666-4666-8666-666666666666';
+const sha256 = 'a'.repeat(64);
 const initial = {
   document_id: documentId, matter_id: matterId, created_by: principal.actorUserId,
   effective_creator_user_id: principal.actorUserId,
@@ -16,6 +20,7 @@ const initial = {
   effective_creator_name: '최초 업로더',
   actor_role: 'matter_member', actor_status: 'active', filename: 'original.pdf',
   mime_type: 'application/pdf', metadata_code: null,
+  version_id: versionId, file_object_id: fileObjectId, file_sha256: sha256, version_sha256: sha256,
   business_info: { description: null, document_type: null, tags: [] },
   metadata_revision: '0',
   created_at: new Date('2026-09-20T01:00:00.000Z'),
@@ -25,6 +30,11 @@ const input = {
   accountLedgerId: principal.accountLedgerId, documentId,
   expectedRevision: 0, filename: 'renamed.pdf', metadataCode: 'LEGACY.CODE',
   businessInfo: { description: '계약', document_type: '계약서', tags: ['최종'] },
+};
+const rename = {
+  accountLedgerId: principal.accountLedgerId, documentId, expectedRevision: 0,
+  filename: '계약서_새 이름.pdf',
+  expectedSource: { versionId, fileObjectId, sha256, filename: initial.filename },
 };
 
 function harness(row: Record<string, unknown> = initial, readEffect = 'ALLOW') {
@@ -55,6 +65,49 @@ function harness(row: Record<string, unknown> = initial, readEffect = 'ALLOW') {
 }
 
 describe('AmicOsVaultMetadataService', () => {
+  it('renames only current registered metadata and audits the previous filename as a bounded hash', async () => {
+    const prior = { ...initial, filename: '이전 등록명.pdf', metadata_code: 'OLD.CODE' };
+    // The filename-only write returns the same document timestamp.
+    const f = harness(prior);
+    f.query.mockImplementation(async (sql: string) => ({
+      rowCount: 1, rows: [sql.includes('app_lock_internal_latest_authority') ? { locked: true }
+        : sql.includes('UPDATE documents') ? { metadata_revision: '1', updated_at: prior.updated_at } : prior],
+    }));
+    await expect(f.service.update(principal, { ...rename, expectedSource: { ...rename.expectedSource,
+      filename: prior.filename } })).resolves.toMatchObject({
+      filename: rename.filename, metadata_code: prior.metadata_code, business_info: prior.business_info,
+      updated_at: prior.updated_at.toISOString(), metadata_revision: 1,
+    });
+    const update = f.query.mock.calls.find(([sql]) => sql.includes('UPDATE documents'))?.[0];
+    expect(update).toContain('amic_os_metadata_revision = $4');
+    expect(update).not.toMatch(/amic_os_metadata_code|amic_os_business_info|updated_at\s*=|UPDATE file_objects|UPDATE document_versions/u);
+    expect(f.log).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({
+      diff_keys: ['filename'], version_id: versionId, file_object_id: fileObjectId, hash: sha256,
+      before_ref: vaultCatalogFilenameRef(prior.filename), after_ref: vaultCatalogFilenameRef(rename.filename),
+    }) }), expect.anything());
+    expect(JSON.stringify(f.log.mock.calls)).not.toContain(prior.filename);
+  });
+
+  it.each([
+    { version_id: 'old-version' }, { file_object_id: 'other-file' }, { file_sha256: 'b'.repeat(64) },
+    { version_sha256: 'b'.repeat(64) }, { filename: 'changed-by-someone-else.pdf' }, { metadata_revision: '2' },
+  ])('compares the current source and revision before write: %#', async (override) => {
+    const f = harness({ ...initial, ...override });
+    await expect(f.service.update(principal, rename)).rejects.toMatchObject({ status: 409 });
+    expect(f.query.mock.calls.some(([sql]) => sql.includes('UPDATE documents'))).toBe(false);
+    expect(f.log).not.toHaveBeenCalled();
+  });
+
+  it('leaves JSON evidence untouched and does not replay an unchanged filename', async () => {
+    const json = harness({ ...initial, mime_type: 'application/json' });
+    await expect(json.service.update(principal, rename)).rejects.toMatchObject({ status: 403 });
+    expect(json.log).not.toHaveBeenCalled();
+    const same = harness();
+    await expect(same.service.update(principal, { ...rename, filename: initial.filename }))
+      .rejects.toMatchObject({ status: 409 });
+    expect(same.query.mock.calls.some(([sql]) => sql.includes('UPDATE documents'))).toBe(false);
+  });
+
   it('reads exact current metadata only after Matter and document ACLs', async () => {
     const f = harness();
     await expect(f.service.read(principal, { accountLedgerId: principal.accountLedgerId, documentId }))

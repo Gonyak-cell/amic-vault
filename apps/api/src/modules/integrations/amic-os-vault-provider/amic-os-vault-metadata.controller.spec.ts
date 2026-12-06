@@ -49,4 +49,24 @@ describe('AmicOsVaultMetadataController', () => {
     ]) expect(() => controller.update(request, invalid)).toThrow();
     expect(service.update).not.toHaveBeenCalled();
   });
+
+  it('accepts a filename-only update with the full current-source condition', async () => {
+    const { service, controller } = harness();
+    const source = {
+      version_id: '55555555-5555-4555-8555-555555555555',
+      file_object_id: '66666666-6666-4666-8666-666666666666',
+      sha256: 'a'.repeat(64), expected_filename: '이전 파일.pdf',
+    };
+    const body = { principal, document_id: documentId, expected_revision: 1, filename: '계약서_새 이름.pdf',
+      expected_source: source };
+    await controller.update(request, body);
+    expect(service.update).toHaveBeenCalledWith(request.amicOsVaultPrincipal, {
+      accountLedgerId: 'user_amic_jwsuh', documentId, expectedRevision: 1, filename: body.filename,
+      expectedSource: { versionId: source.version_id, fileObjectId: source.file_object_id,
+        sha256: source.sha256, filename: source.expected_filename },
+    });
+    expect(() => controller.update(request, { ...body, metadata_code: null })).toThrow();
+    expect(() => controller.update(request, { ...body, expected_source: { ...source, sha256: '' } })).toThrow();
+    expect(service.update).toHaveBeenCalledTimes(1);
+  });
 });

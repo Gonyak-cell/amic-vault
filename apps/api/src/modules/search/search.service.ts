@@ -26,8 +26,8 @@ import {
   type SearchPermissionScopeProvider,
   type SearchRequestContext,
 } from './permission/search-permission-scope.provider';
-import type { SearchSqlFragment } from './query/search-filter.builder';
-import { SearchQueryBuilder } from './query/search-query.builder';
+import { vaultCatalogNonJsonSql, type SearchSqlFragment } from './query/search-filter.builder';
+import { SearchQueryBuilder, type CatalogSearchQuery } from './query/search-query.builder';
 import { SnippetBuilder } from './query/snippet-builder';
 import {
   createDefaultSearchEmbeddingGateway,
@@ -442,7 +442,7 @@ export class SearchService {
     this.embeddingGateway = embeddingGateway ?? createDefaultSearchEmbeddingGateway();
   }
 
-  async search(ctx: SearchRequestContext, input: SearchQueryDto): Promise<SearchResponseDto> {
+  async search(ctx: SearchRequestContext, input: CatalogSearchQuery): Promise<SearchResponseDto> {
     const startedAt = performance.now();
     if (String(input.target ?? 'all') === 'authority') {
       return this.searchAuthorities(ctx, input, startedAt);
@@ -461,6 +461,9 @@ export class SearchService {
       throw permissionDenied();
     }
 
+    const scope = input.catalogView === 'vault'
+      ? { ...scopeDecision.scope, sql: `(${scopeDecision.scope.sql}) AND (${vaultCatalogNonJsonSql})` }
+      : scopeDecision.scope;
     return this.auditService.transaction(ctx.tenantId, async (client) => {
       const mode = searchMode(input);
       const queryVector =
@@ -480,12 +483,12 @@ export class SearchService {
       }
       const built =
         mode === 'keyword'
-          ? this.queryBuilder.build(input, scopeDecision.scope)
-          : this.queryBuilder.buildVector(input, scopeDecision.scope, queryVector!, mode);
+          ? this.queryBuilder.build(input, scope)
+          : this.queryBuilder.buildVector(input, scope, queryVector!, mode);
       const facetQuery =
         mode === 'keyword'
-          ? this.queryBuilder.buildFacets(input, scopeDecision.scope)
-          : this.queryBuilder.buildVectorFacets(input, scopeDecision.scope, queryVector!, mode);
+          ? this.queryBuilder.buildFacets(input, scope)
+          : this.queryBuilder.buildVectorFacets(input, scope, queryVector!, mode);
       const result = await client.query(built.sql, built.params);
       const facetResult = await client.query(facetQuery.sql, facetQuery.params);
       const rows = result.rows as SearchDbRow[];
@@ -1064,13 +1067,14 @@ export class SearchService {
   private mapRows(
     rows: SearchDbRow[],
     facets: SearchFacetsDto,
-    input: SearchQueryDto,
+    input: CatalogSearchQuery,
   ): SearchResponseDto {
     const pageSize = input.pageSize;
     const visibleRows = rows.slice(0, pageSize);
     const offset = (input.page - 1) * pageSize;
     const total =
-      rows.length >= boundedSearchTotalScanLimit ? cappedSearchTotal : offset + rows.length;
+      input.catalogView !== 'vault' && rows.length >= boundedSearchTotalScanLimit
+        ? cappedSearchTotal : offset + rows.length;
     return {
       facets,
       total,

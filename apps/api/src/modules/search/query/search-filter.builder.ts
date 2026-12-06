@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
   searchFiltersSchema,
@@ -33,6 +34,34 @@ export const denyAllSearchScope: SearchSqlFragment = {
   sql: 'FALSE',
   params: [],
 };
+
+export function isVaultCatalogJsonFile(filename: string, mimeType: string): boolean {
+  return /\.json$/iu.test(filename.trim()) ||
+    /^(?:text\/json|application\/(?:json|[a-z0-9!#$&^_.+-]+\+json))$/iu.test(mimeType.split(';')[0]?.trim() ?? '');
+}
+
+export function vaultCatalogFilenameRef(filename: string): string {
+  return createHash('sha256').update('vault-filename-v1\0').update(filename.normalize('NFC').trim().toLowerCase())
+    .digest('hex');
+}
+
+export const vaultCatalogNonJsonSql = `EXISTS (
+  SELECT 1 FROM documents catalog_document
+  JOIN document_versions catalog_version
+    ON catalog_version.tenant_id = catalog_document.tenant_id
+   AND catalog_version.document_id = catalog_document.document_id
+   AND catalog_version.version_status = 'current'
+  JOIN file_objects catalog_file
+    ON catalog_file.tenant_id = catalog_version.tenant_id
+   AND catalog_file.file_object_id = catalog_version.file_object_id
+  WHERE catalog_document.tenant_id = idx.tenant_id
+    AND catalog_document.document_id = idx.document_id
+    AND catalog_version.version_id = idx.version_id
+    AND COALESCE(catalog_document.amic_os_filename, catalog_file.normalized_filename)
+      !~* '[.]json[[:space:]]*$'
+    AND btrim(split_part(catalog_file.mime_type, ';', 1))
+      !~* '^(text/json|application/(json|[a-z0-9!#$&^_.+-]+[+]json))$'
+)`;
 
 export const searchExtractionStatusSql = `
   coalesce((

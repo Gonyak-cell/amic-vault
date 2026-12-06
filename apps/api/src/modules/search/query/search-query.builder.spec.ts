@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { SearchFilterBuilder } from './search-filter.builder';
+import { isVaultCatalogJsonFile, SearchFilterBuilder, vaultCatalogFilenameRef, vaultCatalogNonJsonSql }
+  from './search-filter.builder';
 import { SearchQueryBuilder } from './search-query.builder';
 import { SnippetBuilder } from './snippet-builder';
 
@@ -12,6 +13,27 @@ function builder(): SearchQueryBuilder {
 }
 
 describe('SearchQueryBuilder', () => {
+  it('checks visible file kind and allows only the ACL-scoped Vault query to match original or previous names', () => {
+    expect(isVaultCatalogJsonFile('계약.json.pdf', 'application/pdf')).toBe(false);
+    expect(isVaultCatalogJsonFile('정산.JSON ', 'application/octet-stream')).toBe(true);
+    expect(isVaultCatalogJsonFile('정산', 'application/vnd.amic+json; charset=utf-8')).toBe(true);
+    expect(isVaultCatalogJsonFile('정산', 'text/jsonl')).toBe(false);
+    const input = { query: '이전 파일.PDF', page: 2, pageSize: 25, catalogView: 'vault' as const };
+    const scoped = { sql: '(' + scope.sql + ') AND (' + vaultCatalogNonJsonSql + ')', params: scope.params };
+    for (const built of [builder().build(input, scoped), builder().buildFacets(input, scoped)]) {
+      expect(built.sql).toContain('catalog_version.version_id = idx.version_id');
+      expect(built.sql).toContain("!~* '[.]json[[:space:]]*$'");
+      expect(built.sql).toContain('idx.tenant_id = $1');
+      expect(built.sql).toContain('name_file.original_filename');
+      expect(built.sql).toContain('amic_korean_search_normalize(name_document.amic_os_filename)');
+      expect(built.sql).toContain('name_history.tenant_id = idx.tenant_id');
+      expect(built.sql).toContain('name_history.target_id = idx.document_id');
+      expect(built.params).toContain(vaultCatalogFilenameRef('이전 파일.pdf'));
+    }
+    expect(builder().build({ query: input.query, page: 2, pageSize: 25 }, scope).sql).not.toContain('name_history');
+    expect(builder().build({ ...input, target: 'body' }, scoped).sql).not.toContain('name_history');
+  });
+
   it('uses websearch_to_tsquery with a bound query parameter', () => {
     const malicious = "termination'; DROP TABLE document_search_index; --";
     const built = builder().build({ query: malicious, page: 1, pageSize: 10 }, scope);

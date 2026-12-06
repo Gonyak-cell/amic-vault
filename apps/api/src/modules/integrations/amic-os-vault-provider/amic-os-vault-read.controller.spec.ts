@@ -60,6 +60,19 @@ function createHarness() {
 }
 
 describe('AmicOsVaultReadController', () => {
+  it('accepts only the literal Vault collection policy for the list and search', async () => {
+    const f = createHarness();
+    const body = { principal: { tenant_id: 'caller-tenant', user_id: principal.accountLedgerId },
+      lawos_matter_id: 'matter:1', page: 2, page_size: 25, catalog_view: 'vault' };
+    const search = { ...body, query: '증빙', current_version_only: true, date_from: null, date_to: null };
+    await f.controller.list(f.request, body);
+    await f.controller.search(f.request, search);
+    expect(f.service.list).toHaveBeenCalledWith(principal, expect.objectContaining({ catalogView: 'vault', page: 2 }));
+    expect(f.service.search).toHaveBeenCalledWith(principal, expect.objectContaining({ catalogView: 'vault', page: 2 }));
+    expect(() => f.controller.list(f.request, { ...body, catalog_view: true })).toThrow();
+    expect(() => f.controller.search(f.request, { ...search, catalog_view: 'all' })).toThrow();
+  });
+
   it('requires a bounded matter and guard principal for folder listing', async () => {
     const f = createHarness();
     const body = { principal: { tenant_id: 'caller-tenant', user_id: principal.accountLedgerId }, lawos_matter_id: 'matter:1' };

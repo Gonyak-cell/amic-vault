@@ -8,6 +8,7 @@ import {
   searchLegalHoldSql,
   searchPrivilegeStatusSql,
   searchRecordsStatusSql,
+  vaultCatalogFilenameRef,
   type SearchSqlFragment,
   type SearchSqlValue,
 } from './search-filter.builder';
@@ -21,6 +22,7 @@ export interface BuiltSearchQuery {
 
 type VectorSearchMode = Extract<SearchMode, 'semantic' | 'hybrid'>;
 type LexicalSearchTarget = Exclude<SearchTarget, 'email' | 'clause' | 'authority'>;
+export type CatalogSearchQuery = SearchQueryDto & { catalogView?: 'vault' };
 const boundedSearchTotalLimit = 101;
 
 function targetFor(input: SearchQueryDto): SearchTarget {
@@ -98,6 +100,37 @@ function normalizedFieldMatchSql(fieldSql: string): string {
 
 function titleKeywordMatchSql(): string {
   return `(idx.title_tsv @@ tsq.query OR ${normalizedFieldMatchSql('idx.title')})`;
+}
+
+function vaultCatalogNameMatchSql(input: CatalogSearchQuery, params: SearchSqlValue[]): string {
+  const target = targetFor(input);
+  if (input.catalogView !== 'vault' || !input.query || (target !== 'all' && target !== 'title')) return '';
+  params.push(vaultCatalogFilenameRef(input.query));
+  const referenceParam = `$${params.length}`;
+  return `OR EXISTS (
+    SELECT 1 FROM documents name_document
+    JOIN document_versions name_version
+      ON name_version.tenant_id = name_document.tenant_id
+     AND name_version.document_id = name_document.document_id
+     AND name_version.version_id = idx.version_id
+    JOIN file_objects name_file
+      ON name_file.tenant_id = name_version.tenant_id
+     AND name_file.file_object_id = name_version.file_object_id
+    WHERE name_document.tenant_id = idx.tenant_id
+      AND name_document.document_id = idx.document_id
+      AND (${normalizedFieldMatchSql('name_document.amic_os_filename')}
+        OR ${normalizedFieldMatchSql('name_document.title')}
+        OR ${normalizedFieldMatchSql('name_file.original_filename')})
+  ) OR EXISTS (
+    SELECT 1 FROM audit_events name_history
+    WHERE name_history.tenant_id = idx.tenant_id
+      AND name_history.target_type = 'document'
+      AND name_history.target_id = idx.document_id
+      AND name_history.action = 'DOCUMENT_METADATA_CHANGED'
+      AND name_history.result = 'success'
+      AND name_history.metadata_json ->> 'reason_code' = 'amic_os_catalog_rename'
+      AND name_history.metadata_json ->> 'before_ref' = ${referenceParam}
+  )`;
 }
 
 function chunkKeywordMatchSql(fieldSql = 'chunk.chunk_text'): string {
@@ -205,7 +238,7 @@ export class SearchQueryBuilder {
     private readonly snippetBuilder: SnippetBuilder,
   ) {}
 
-  build(input: SearchQueryDto, scope: SearchSqlFragment): BuiltSearchQuery {
+  build(input: CatalogSearchQuery, scope: SearchSqlFragment): BuiltSearchQuery {
     const filters = this.filterBuilder.build({ filters: input.filters, scope });
     const params = [...filters.params];
     const pageSize = input.pageSize;
@@ -215,8 +248,9 @@ export class SearchQueryBuilder {
       if (isClauseTarget(input)) return this.buildClauseKeyword(input, scope);
       const target = lexicalTargetFor(input);
       const emailMatch = emailHeaderMatchParams(input, params);
-      const matchSql = emailMatch
-        ? `(${keywordRowMatchSql(target)} OR ${emailMatch})`
+      const nameMatch = vaultCatalogNameMatchSql(input, params);
+      const matchSql = emailMatch || nameMatch
+        ? `(${keywordRowMatchSql(target)}${emailMatch ? ` OR ${emailMatch}` : ''}${nameMatch ? ` ${nameMatch}` : ''})`
         : keywordRowMatchSql(target);
       params.push(input.query);
       const queryParam = `$${params.length}`;
@@ -390,7 +424,7 @@ export class SearchQueryBuilder {
     };
   }
 
-  buildFacets(input: SearchQueryDto, scope: SearchSqlFragment): BuiltSearchQuery {
+  buildFacets(input: CatalogSearchQuery, scope: SearchSqlFragment): BuiltSearchQuery {
     const filters = this.filterBuilder.build({ filters: input.filters, scope });
     const params = [...filters.params];
     const withSql = this.filteredRowsCte(input, filters.whereSql, params);
@@ -824,7 +858,7 @@ export class SearchQueryBuilder {
   }
 
   private filteredRowsCte(
-    input: SearchQueryDto,
+    input: CatalogSearchQuery,
     whereSql: string,
     params: SearchSqlValue[],
   ): string {
@@ -882,6 +916,7 @@ export class SearchQueryBuilder {
     }
 
     const emailMatch = emailHeaderMatchParams(input, params);
+    const nameMatch = vaultCatalogNameMatchSql(input, params);
     params.push(input.query);
     const queryParam = `$${params.length}`;
     return `
@@ -904,7 +939,7 @@ export class SearchQueryBuilder {
         ${whereSql}
           ${emailTargetFilterSql(input)}
           AND (${keywordFacetMatchSql(lexicalTargetFor(input))}
-            ${emailMatch ? `OR ${emailMatch}` : ''})
+            ${emailMatch ? `OR ${emailMatch}` : ''}${nameMatch ? ` ${nameMatch}` : ''})
       )
     `;
   }
