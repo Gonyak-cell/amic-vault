@@ -10,7 +10,6 @@ import { liveSearchHashes, patchSearch } from './core/search-patch.mjs';
 import { baseDigest, buildReadOverlay } from './read/build-read-overlay.mjs';
 
 const livePlatformDigest = 'sha256:0c6ecc1da335db0ef6617eff55946f4a625a698d3e89cf335917b41f5045c5ed';
-const baseImage = '770880870480.dkr.ecr.ap-northeast-2.amazonaws.com/amic-vault-prod/api@' + baseDigest;
 const runtimePrefix = 'app/apps/api/dist/';
 const providerPath = 'modules/integrations/amic-os-vault-provider';
 const preserve = [
@@ -24,7 +23,10 @@ const preserve = [
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const ordered = entries => Object.fromEntries([...entries].sort(([left], [right]) => left.localeCompare(right, 'en')));
 
-export function buildCatalogCompatibility({ liveImage, sourceRepo, outputDir }) {
+export function buildCatalogCompatibility({ liveImage, sourceRepo, outputDir, baseImage }) {
+  assert.ok(typeof baseImage === 'string'
+    && /^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com\/amic-vault-prod\/api@sha256:[a-f0-9]{64}$/u.test(baseImage)
+    && baseImage.endsWith('@' + baseDigest), 'Pinned provider API ECR image is required');
   const input = JSON.parse(readFileSync(join(liveImage, 'manifest.json'), 'utf8'));
   assert.equal(input.indexDigest, baseDigest);
   assert.equal(input.platformDigest, livePlatformDigest);
@@ -90,9 +92,9 @@ export function buildCatalogCompatibility({ liveImage, sourceRepo, outputDir }) 
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const [liveImage, sourceRepo, outputDir, ...extra] = process.argv.slice(2);
-  assert.ok(liveImage && sourceRepo && outputDir && !extra.length,
-    'usage: node build-overlay.mjs <verified-ecr-extract> <git-repo> <new-output-directory>');
-  const receipt = buildCatalogCompatibility({ liveImage, sourceRepo, outputDir });
+  const [liveImage, sourceRepo, outputDir, baseImage, ...extra] = process.argv.slice(2);
+  assert.ok(liveImage && sourceRepo && outputDir && baseImage && !extra.length,
+    'usage: node build-overlay.mjs <verified-ecr-extract> <git-repo> <new-output-directory> <pinned-provider-api-image>');
+  const receipt = buildCatalogCompatibility({ liveImage, sourceRepo, outputDir, baseImage });
   console.log(JSON.stringify({ source_revision: receipt.source_revision, patched_path_count: Object.keys(receipt.patched_files_sha256).length }));
 }
