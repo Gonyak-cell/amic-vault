@@ -190,10 +190,10 @@
   "overrides": {
     "image:infra/clamav.Dockerfile:1": {
       "upstreamUrl": "https://github.com/Cisco-Talos/clamav-devel",
-      "upstreamSha": "d8b053865fd5995f7af98bfbcd98c9a5644bfe2b",
-      "upstreamTree": "94730b32d264dbc5d1550927a33ee2fb9fb6abbd",
+      "upstreamSha": "664452aed0a0e53f1c5cd9cdda0f4f4b5714c292",
+      "upstreamTree": "458a154e5fa41dcc9d2129ba53090e780cbc95e7",
       "licenseHash": "sha256:0c4fd2fa9733fc9122503797648710851e4ee6d9e4969dd33fcbd8c63cd2f584",
-      "artifactDigest": "sha256:75fb5fd95fcbe1d7e6d240c369c1572b686ee2c95949d1042b5148de8eddebb4",
+      "artifactDigest": "sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8",
       "owner": "security-oss",
       "evidenceState": "VERIFIED",
       "modifier": "none"
