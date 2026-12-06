@@ -186,6 +186,7 @@ interface ExactProjectionRow {
   sha256: string;
   size_bytes: string;
   mime_type: string;
+  original_filename: string;
   normalized_filename: string;
   amic_os_filename: string | null;
   amic_os_metadata_code: string | null;
@@ -966,10 +967,8 @@ export class AmicOsVaultReadService {
         criteria,
         searchQuery,
         Boolean(bodyQuery),
+        input.catalogView,
       ));
-    }
-    if (input.catalogView === 'vault' && projected.some(item => isVaultCatalogJsonFile(item.filename, item.mime_type))) {
-      throw new ServiceUnavailableException({ code: 'VAULT_READ_PROVIDER_RESPONSE_INVALID' });
     }
     const codeFiltered = input.metadataCodes?.length
       ? projected.filter((item) => input.metadataCodes?.includes(input.codeBasis === 'legacy'
@@ -1076,6 +1075,7 @@ export class AmicOsVaultReadService {
     criteria: ProviderEmailCriteria | null = null,
     query: string | null = null,
     bodyOnly = false,
+    catalogView?: AmicOsVaultReadInput['catalogView'],
   ): Promise<AmicOsVaultExactProjection[]> {
     const documentIds = [...new Set(results
       .map((item) => item.documentId)
@@ -1106,6 +1106,7 @@ export class AmicOsVaultReadService {
             dv.file_hash AS sha256,
             f.size_bytes::text,
             f.mime_type,
+            f.original_filename,
             f.normalized_filename,
             d.amic_os_filename,
             d.amic_os_metadata_code,
@@ -1358,7 +1359,12 @@ export class AmicOsVaultReadService {
           || !editedAt
           || editedAt < createdAt) return [];
       const clientDisplayName = displayText(exact.canonical_client_name, 1_000);
-      const filename = displayText(exact.amic_os_filename ?? exact.normalized_filename, 240);
+      const registeredName = exact.amic_os_filename ?? exact.normalized_filename;
+      if (catalogView === 'vault'
+          && isVaultCatalogJsonFile(registeredName, exact.mime_type, exact.original_filename, exact.normalized_filename)) {
+        throw new ServiceUnavailableException({ code: 'VAULT_READ_PROVIDER_RESPONSE_INVALID' });
+      }
+      const filename = displayText(registeredName, 240);
       if (!filename || /[\\/]/u.test(filename)) return [];
       const emailMessage = emailByDocument.get(item.documentId);
       const emailSource = exact.email_id ? emailSourceForRow(exact) : null;

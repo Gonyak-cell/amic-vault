@@ -18,11 +18,15 @@ describe('SearchQueryBuilder', () => {
     expect(isVaultCatalogJsonFile('정산.JSON ', 'application/octet-stream')).toBe(true);
     expect(isVaultCatalogJsonFile('정산', 'application/vnd.amic+json; charset=utf-8')).toBe(true);
     expect(isVaultCatalogJsonFile('정산', 'text/jsonl')).toBe(false);
+    expect(isVaultCatalogJsonFile('renamed.txt', 'application/octet-stream', 'source.JSON', 'source.txt')).toBe(true);
     const input = { query: '이전 파일.PDF', page: 2, pageSize: 25, catalogView: 'vault' as const };
     const scoped = { sql: '(' + scope.sql + ') AND (' + vaultCatalogNonJsonSql + ')', params: scope.params };
     for (const built of [builder().build(input, scoped), builder().buildFacets(input, scoped)]) {
       expect(built.sql).toContain('catalog_version.version_id = idx.version_id');
-      expect(built.sql).toContain("!~* '[.]json[[:space:]]*$'");
+      for (const filenameRef of ["COALESCE(catalog_document.amic_os_filename, '')",
+        'catalog_file.normalized_filename', 'catalog_file.original_filename']) {
+        expect(built.sql).toContain(`${filenameRef} !~* '[.]json[[:space:]]*$'`);
+      }
       expect(built.sql).toContain('idx.tenant_id = $1');
       expect(built.sql).toContain('name_file.original_filename');
       expect(built.sql).toContain('amic_korean_search_normalize(name_document.amic_os_filename)');

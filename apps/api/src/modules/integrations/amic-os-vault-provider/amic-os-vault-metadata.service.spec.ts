@@ -19,6 +19,7 @@ const initial = {
   effective_creator_account_ledger_id: principal.accountLedgerId,
   effective_creator_name: '최초 업로더',
   actor_role: 'matter_member', actor_status: 'active', filename: 'original.pdf',
+  original_filename: 'original.pdf', normalized_filename: 'original.pdf',
   mime_type: 'application/pdf', metadata_code: null,
   version_id: versionId, file_object_id: fileObjectId, file_sha256: sha256, version_sha256: sha256,
   business_info: { description: null, document_type: null, tags: [] },
@@ -106,6 +107,43 @@ describe('AmicOsVaultMetadataService', () => {
     await expect(same.service.update(principal, { ...rename, filename: initial.filename }))
       .rejects.toMatchObject({ status: 409 });
     expect(same.query.mock.calls.some(([sql]) => sql.includes('UPDATE documents'))).toBe(false);
+  });
+
+  it.each(['original_filename', 'normalized_filename'] as const)(
+    'refuses to relabel octet-stream JSON identified by %s, while allowing non-name metadata updates',
+    async (field) => {
+      const f = harness({ ...initial, mime_type: 'application/octet-stream', [field]: 'evidence.JSON ' });
+      await expect(f.service.update(principal, input)).rejects.toMatchObject({ status: 403 });
+      await expect(f.service.update(principal, rename)).rejects.toMatchObject({ status: 403 });
+      expect(f.query.mock.calls.some(([sql]) => sql.includes('UPDATE documents'))).toBe(false);
+      expect(f.log).not.toHaveBeenCalled();
+      await expect(f.service.update(principal, { ...input, filename: initial.filename }))
+        .resolves.toMatchObject({ filename: initial.filename, metadata_code: input.metadataCode });
+    },
+  );
+
+  it('uses the immutable source extension for legacy and exact filename changes', async () => {
+    const f = harness({ ...initial, filename: 'misregistered.exe', normalized_filename: 'source.PDF' });
+    const exact = { ...rename, expectedSource: { ...rename.expectedSource, filename: 'misregistered.exe' } };
+    await expect(f.service.update(principal, { ...input, filename: 'different.exe' }))
+      .rejects.toMatchObject({ status: 403 });
+    await expect(f.service.update(principal, { ...exact, filename: 'different.exe' }))
+      .rejects.toMatchObject({ status: 403 });
+    expect(f.query.mock.calls.some(([sql]) => sql.includes('UPDATE documents'))).toBe(false);
+    await expect(f.service.update(principal, exact)).resolves.toMatchObject({ filename: rename.filename });
+  });
+
+  it('allows legacy extensionless names without introducing an extension', async () => {
+    const f = harness({ ...initial, filename: 'original', original_filename: 'source',
+      normalized_filename: 'source', mime_type: 'application/octet-stream' });
+    const exact = { ...rename, filename: 'renamed', expectedSource: { ...rename.expectedSource, filename: 'original' } };
+    for (const filename of ['renamed.exe', 'renamed.exe.']) {
+      await expect(f.service.update(principal, { ...input, filename })).rejects.toMatchObject({ status: 403 });
+    }
+    await expect(f.service.update(principal, exact)).rejects.toMatchObject({ status: 403 });
+    expect(f.query.mock.calls.some(([sql]) => sql.includes('UPDATE documents'))).toBe(false);
+    await expect(f.service.update(principal, { ...input, filename: 'renamed' }))
+      .resolves.toMatchObject({ filename: 'renamed' });
   });
 
   it('reads exact current metadata only after Matter and document ACLs', async () => {

@@ -35,8 +35,10 @@ export const denyAllSearchScope: SearchSqlFragment = {
   params: [],
 };
 
-export function isVaultCatalogJsonFile(filename: string, mimeType: string): boolean {
-  return /\.json$/iu.test(filename.trim()) ||
+export function isVaultCatalogJsonFile(
+  filename: string, mimeType: string, ...sourceFilenames: (string | null | undefined)[]
+): boolean {
+  return [filename, ...sourceFilenames].some((name) => /\.json$/iu.test(name?.trim() ?? '')) ||
     /^(?:text\/json|application\/(?:json|[a-z0-9!#$&^_.+-]+\+json))$/iu.test(mimeType.split(';')[0]?.trim() ?? '');
 }
 
@@ -57,8 +59,9 @@ export const vaultCatalogNonJsonSql = `EXISTS (
   WHERE catalog_document.tenant_id = idx.tenant_id
     AND catalog_document.document_id = idx.document_id
     AND catalog_version.version_id = idx.version_id
-    AND COALESCE(catalog_document.amic_os_filename, catalog_file.normalized_filename)
-      !~* '[.]json[[:space:]]*$'
+    AND COALESCE(catalog_document.amic_os_filename, '') !~* '[.]json[[:space:]]*$'
+    AND catalog_file.normalized_filename !~* '[.]json[[:space:]]*$'
+    AND catalog_file.original_filename !~* '[.]json[[:space:]]*$'
     AND btrim(split_part(catalog_file.mime_type, ';', 1))
       !~* '^(text/json|application/(json|[a-z0-9!#$&^_.+-]+[+]json))$'
 )`;
